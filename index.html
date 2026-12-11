@@ -84,7 +84,7 @@ label{display:block;font-size:14px;color:var(--mute);margin-bottom:4px}
 .evalbar .lbl{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#888;mix-blend-mode:difference}
 .arrows{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4}
 .anav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-.anav button{padding:0;font-size:18px}
+.anav button{padding:0;font-size:20px;min-height:48px}
 .aeval{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;margin:12px 0 6px}
 .alines{display:grid;gap:6px;font-size:14px;font-variant-numeric:tabular-nums}
 .alines div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.alines b{display:inline-block;min-width:4.2em}
@@ -150,11 +150,11 @@ textarea.pgn{width:100%;min-height:90px;margin-top:10px;font:13px/1.4 ui-monospa
       <div class="evalbar hide" id="evalbar"><div class="fill"></div><div class="lbl">0.0</div></div>
       <div class="frame"><div class="board" id="board"></div></div>
       <div class="clock" id="clkBot"><span class="who"></span><span class="t">0:00</span></div>
+      <div class="anav hide" id="anaNav"><button type="button" data-n="first" aria-label="Басына">⏮</button><button type="button" data-n="prev" aria-label="Артқа">◀</button><button type="button" data-n="next" aria-label="Алға">▶</button><button type="button" data-n="last" aria-label="Соңына">⏭</button></div>
     </div>
     <div class="panel">
       <div class="card hide" id="anaCard">
         <h2 style="font-size:17px">Талдау (Stockfish)</h2>
-        <div class="anav"><button type="button" data-n="first" aria-label="Басына">⏮</button><button type="button" data-n="prev" aria-label="Артқа">◀</button><button type="button" data-n="next" aria-label="Алға">▶</button><button type="button" data-n="last" aria-label="Соңына">⏭</button></div>
         <div class="aeval" id="aEval">…</div>
         <div class="alines" id="aLines"></div>
       </div>
@@ -2296,7 +2296,11 @@ function renderPanel(){
   const ms = i => hist[i]===undefined ? '<span></span>' : `<span data-ply="${i+1}"${ana&&ana.ply===i+1?' class="cur"':''}>${hist[i]}</span>`;
   let mh=''; for(let i=0;i<hist.length;i+=2) mh+=`<span>${i/2+1}.</span>${ms(i)}${ms(i+1)}`;
   const mv=$('#moves'); mv.innerHTML = mh || '<span></span><span class="info">Әзірге жүріс жоқ</span><span></span>';
-  const cur = mv.querySelector('.cur'); if(cur) cur.scrollIntoView({block:'nearest'}); else if(!ana) mv.scrollTop=mv.scrollHeight;
+  const cur = mv.querySelector('.cur');
+  if(cur){ // scroll only inside the move list, never the page
+    const top = cur.offsetTop - mv.offsetTop, h = mv.clientHeight;
+    if(top < mv.scrollTop) mv.scrollTop = top; else if(top+cur.offsetHeight > mv.scrollTop+h) mv.scrollTop = top+cur.offsetHeight-h;
+  } else if(!ana) mv.scrollTop=mv.scrollHeight;
   if(G.status!=='over') $('#pgnBox').classList.add('hide');
   const od = c => G[c+'Odds'] ? ', фора: '+(ODDS.find(o=>o[0]===G[c+'Odds'])||['',''])[1].toLowerCase()+' жоқ' : '';
   $('#setup').textContent = `Ақ: ${fmt(G.wInit)} +${G.wInc/1000}с${od('w')}. Қара: ${fmt(G.bInit)} +${G.bInc/1000}с${od('b')}.`;
@@ -2554,19 +2558,21 @@ function openAna(){
   if(location.protocol==='file:'){ $('#aEval').textContent='Талдау тек сайтта жұмыс істейді'; }
   ana = {ply:hv.length, c:null, n:G.moves.length};
   sel=null; pre=null; promo=null;
-  $('#anaCard').classList.remove('hide'); $('#evalbar').classList.remove('hide');
+  $('#anaCard').classList.remove('hide'); $('#evalbar').classList.remove('hide'); $('#anaNav').classList.remove('hide');
   engine();
   setPly(hv.length);
+  const bc=$('.boardcol').getBoundingClientRect();
+  if(bc.top<0 || bc.top>innerHeight*0.3) $('.boardcol').scrollIntoView({block:'start', behavior:'smooth'});
 }
 function closeAna(quiet){
   if(!ana) return;
   ana=null; sfLines={}; sfWant=null;
   if(sf && sfBusy) sf.postMessage('stop');
-  $('#anaCard').classList.add('hide'); $('#evalbar').classList.add('hide');
+  $('#anaCard').classList.add('hide'); $('#evalbar').classList.add('hide'); $('#anaNav').classList.add('hide');
   const a=bd_arrow(); if(a) a.remove();
   if(!quiet) render();
 }
-$('#anaCard').addEventListener('click', e=>{
+$('#anaNav').addEventListener('click', e=>{
   const b=e.target.closest('[data-n]'); if(!b||!ana) return;
   const n=b.dataset.n; setPly(n==='first'?0:n==='prev'?ana.ply-1:n==='next'?ana.ply+1:hv.length);
 });
