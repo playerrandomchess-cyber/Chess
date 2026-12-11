@@ -79,6 +79,18 @@ label{display:block;font-size:14px;color:var(--mute);margin-bottom:4px}
 .info{font-size:14px;color:var(--mute)}
 #net::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:#3fae6a;margin-right:8px;vertical-align:1px}#net.bad::before{background:var(--red)}
 .hide{display:none!important}
+.evalbar{position:relative;height:22px;border-radius:8px;overflow:hidden;background:#2b2118;border:1px solid var(--line)}
+.evalbar .fill{position:absolute;inset:0 auto 0 0;width:50%;background:#f4efe6;transition:width .3s}
+.evalbar .lbl{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#888;mix-blend-mode:difference}
+.arrows{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4}
+.anav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.anav button{padding:0;font-size:18px}
+.aeval{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;margin:12px 0 6px}
+.alines{display:grid;gap:6px;font-size:14px;font-variant-numeric:tabular-nums}
+.alines div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.alines b{display:inline-block;min-width:4.2em}
+.moves span[data-ply]{cursor:pointer;border-radius:4px;padding:0 4px}
+.moves span.cur{background:var(--acc);color:var(--accInk)}
+textarea.pgn{width:100%;min-height:90px;margin-top:10px;font:13px/1.4 ui-monospace,monospace;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px}
 @media(max-width:860px){.joincard{order:-1}.game{grid-template-columns:minmax(0,1fr)}.boardcol{width:min(100%,calc(100vh - 170px));min-width:0;justify-self:center}.lobby{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:520px){.sides{grid-template-columns:minmax(0,1fr)}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -135,10 +147,17 @@ label{display:block;font-size:14px;color:var(--mute);margin-bottom:4px}
   <section id="gameView" class="game hide">
     <div class="boardcol">
       <div class="clock" id="clkTop"><span class="who"></span><span class="t">0:00</span></div>
+      <div class="evalbar hide" id="evalbar"><div class="fill"></div><div class="lbl">0.0</div></div>
       <div class="frame"><div class="board" id="board"></div></div>
       <div class="clock" id="clkBot"><span class="who"></span><span class="t">0:00</span></div>
     </div>
     <div class="panel">
+      <div class="card hide" id="anaCard">
+        <h2 style="font-size:17px">Талдау (Stockfish)</h2>
+        <div class="anav"><button type="button" data-n="first" aria-label="Басына">⏮</button><button type="button" data-n="prev" aria-label="Артқа">◀</button><button type="button" data-n="next" aria-label="Алға">▶</button><button type="button" data-n="last" aria-label="Соңына">⏭</button></div>
+        <div class="aeval" id="aEval">…</div>
+        <div class="alines" id="aLines"></div>
+      </div>
       <div class="card">
         <div class="status" id="status">Жүктелуде…</div>
         <div class="btns" id="actions" style="margin-top:14px"></div>
@@ -154,6 +173,7 @@ label{display:block;font-size:14px;color:var(--mute);margin-bottom:4px}
       <div class="card">
         <h2 style="font-size:17px">Жүрістер</h2>
         <div class="moves" id="moves"></div>
+        <textarea class="pgn hide" id="pgnBox" readonly aria-label="PGN"></textarea>
         <p class="info" id="setup" style="margin:12px 0 0"></p>
       </div>
     </div>
@@ -1950,7 +1970,7 @@ let me;
 try{me=localStorage.getItem('uc-me');if(!me){me=rid(14);localStorage.setItem('uc-me',me)}}catch(e){me=rid(14)}
 
 let clients=[], curNo=null, gotState=false, loadT=null, gid=null, G=null, chess=null, myColor=null, sel=null;
-let hv=[], sqEls=null, drag=null, noClick=0;
+let hv=[], sqEls=null, drag=null, noClick=0, ana=null;
 let pre=null, turnStart=0, lastCount=-1, flagSent=false, promo=null, joining=false, flipped=false, flipSet=false, busy=false;
 
 // ---------- lobby ----------
@@ -2022,6 +2042,7 @@ function route(){
   if (id) openGame(id); else showLobby();
 }
 function showLobby(){
+  closeAna(true);
   closeNet();
   gid=null; G=null;
   $('#lobby').classList.remove('hide'); $('#gameView').classList.add('hide'); $('#toLobby').classList.add('hide');
@@ -2029,6 +2050,7 @@ function showLobby(){
 }
 function openGame(id){
   if(gid===id) return;
+  closeAna(true);
   closeNet();
   gid=id; G=null; chess=null; myColor=null; sel=null; pre=null; lastCount=-1; flagSent=false; promo=null; joining=false; flipSet=false; curNo=null;
   $('#lobby').classList.add('hide'); $('#gameView').classList.remove('hide'); $('#toLobby').classList.remove('hide');
@@ -2113,6 +2135,7 @@ function onGame(snap){
     for(const m of d.moves){ const r=chess.move(m); if(r) hv.push(r); }
   }
   if(d.status!=='playing') pre=null;
+  if(ana && (d.status!=='over' || ana.n!==d.moves.length)) closeAna(true);
   if(pre && myColor && d.status==='playing' && chess.turn()===myColor){
     const pm = pre; pre=null;
     let to = pm.to; const kp = chess.get(pm.from);
@@ -2186,13 +2209,14 @@ function render(){
   renderBoard(); renderClocks(); renderPanel();
 }
 function renderBoard(){
-  const board = chess.board();
-  const last = hv[hv.length-1];
+  const C = ana ? ana.c : chess;
+  const board = C.board();
+  const last = ana ? hv[ana.ply-1] : hv[hv.length-1];
   let targets = [];
   const myTurn = chess.turn()===myColor;
-  if(sel) targets = myTurn ? chess.moves({square:sel, verbose:true}).map(m=>m.to) : preDests(sel);
+  if(sel && !ana) targets = myTurn ? chess.moves({square:sel, verbose:true}).map(m=>m.to) : preDests(sel);
   let kingSq = null;
-  if(chess.in_check()) for(let r=0;r<8;r++) for(let c=0;c<8;c++){const p=board[r][c]; if(p&&p.type==='k'&&p.color===chess.turn()) kingSq=sqName(r,c);}
+  if(C.in_check()) for(let r=0;r<8;r++) for(let c=0;c<8;c++){const p=board[r][c]; if(p&&p.type==='k'&&p.color===C.turn()) kingSq=sqName(r,c);}
   const bd = $('#board');
   if(!sqEls || !sqEls[0].isConnected){
     bd.innerHTML = '';
@@ -2216,6 +2240,7 @@ function renderBoard(){
     if(!pd){ pd=document.createElement('div'); pd.className='promo'; bd.appendChild(pd); }
     pd.innerHTML = ['q','r','b','n'].map(t=>`<button type="button" data-pr="${t}" aria-label="${t}">${pcSvg(myColor,t)}</button>`).join('');
   } else if(pd) pd.remove();
+  drawArrow();
 }
 function renderClocks(){
   const t = clocks();
@@ -2261,21 +2286,25 @@ function renderPanel(){
     if(G.reason==='time' && G.result!=='draw') why = `${NAME[G.result==='w'?'b':'w']}: уақыт бітті`;
     st.innerHTML = `${head}<small>${why}</small>`;
     if(myColor) acts.push(['rematch','Реванш (түстер ауысады)','go']);
+    acts.push(ana ? ['analyze','Талдауды жабу'] : ['analyze','Талдау','go'], ['pgn','PGN көшіру']);
     acts.push(['lobby','Жаңа ойын']);
   }
   acts.push(['flip','Тақтаны аудару']);
   $('#actions').innerHTML = acts.map(([a,t,c])=>`<button data-a="${a}" class="${c||''}" type="button">${t}</button>`).join('');
   $('#shareCard').classList.toggle('hide', G.status!=='waiting');
   const hist = hv.map(m=>m.san);
-  let mh=''; for(let i=0;i<hist.length;i+=2) mh+=`<span>${i/2+1}.</span><span>${hist[i]}</span><span>${hist[i+1]||''}</span>`;
-  const mv=$('#moves'); mv.innerHTML = mh || '<span></span><span class="info">Әзірге жүріс жоқ</span><span></span>'; mv.scrollTop=mv.scrollHeight;
+  const ms = i => hist[i]===undefined ? '<span></span>' : `<span data-ply="${i+1}"${ana&&ana.ply===i+1?' class="cur"':''}>${hist[i]}</span>`;
+  let mh=''; for(let i=0;i<hist.length;i+=2) mh+=`<span>${i/2+1}.</span>${ms(i)}${ms(i+1)}`;
+  const mv=$('#moves'); mv.innerHTML = mh || '<span></span><span class="info">Әзірге жүріс жоқ</span><span></span>';
+  const cur = mv.querySelector('.cur'); if(cur) cur.scrollIntoView({block:'nearest'}); else if(!ana) mv.scrollTop=mv.scrollHeight;
+  if(G.status!=='over') $('#pgnBox').classList.add('hide');
   const od = c => G[c+'Odds'] ? ', фора: '+(ODDS.find(o=>o[0]===G[c+'Odds'])||['',''])[1].toLowerCase()+' жоқ' : '';
   $('#setup').textContent = `Ақ: ${fmt(G.wInit)} +${G.wInc/1000}с${od('w')}. Қара: ${fmt(G.bInit)} +${G.bInc/1000}с${od('b')}.`;
 }
 
 // ---------- input ----------
 function tap(s){ // a click / tap on square s
-  if(!G||!chess||G.status!=='playing'||!myColor) return;
+  if(ana||!G||!chess||G.status!=='playing'||!myColor) return;
   const p = chess.get(s);
   if(chess.turn()!==myColor){
     // premove
@@ -2314,7 +2343,7 @@ function sqAt(x,y){
 function moveGhost(x,y){ if(drag&&drag.g){ const h=drag.size/2; drag.g.style.transform=`translate(${x-h}px,${y-h}px)`; } }
 function endDrag(){ if(!drag) return; if(drag.g) drag.g.remove(); const was=drag.on; drag=null; if(was) renderBoard(); }
 $('#board').addEventListener('pointerdown', e=>{
-  if(e.button!==0 || promo || !G || !chess || G.status!=='playing' || !myColor) return;
+  if(e.button!==0 || ana || promo || !G || !chess || G.status!=='playing' || !myColor) return;
   const b = e.target.closest('[data-s]'); if(!b) return;
   const s = b.dataset.s, p = chess.get(s);
   if(!p || p.color!==myColor) return;
@@ -2372,6 +2401,8 @@ $('#actions').addEventListener('click', async e=>{
   const a=b.dataset.a, opp = myColor==='w'?'b':'w';
   if(a==='flip'){ flipped=!flipped; render(); return; }
   if(a==='lobby'){ goLobby(); return; }
+  if(a==='analyze'){ ana ? closeAna() : openAna(); return; }
+  if(a==='pgn'){ copyPgn(b); return; }
   if(!myColor) return;
   if(a==='resign'){
     if(b.dataset.sure!=='1'){ b.dataset.sure='1'; b.textContent='Растау: мойындаймын'; b.classList.add('go'); return; }
@@ -2389,6 +2420,167 @@ $('#copyBtn').addEventListener('click', async ()=>{
   try{ await navigator.clipboard.writeText(v); $('#copyBtn').textContent='Көшірілді'; }
   catch(e){ $('#shareLink').select(); $('#copyBtn').textContent='Ctrl+C басыңыз'; }
   setTimeout(()=>$('#copyBtn').textContent='Көшіру',2000);
+});
+
+// ---------- PGN ----------
+function pgnText(){
+  const c = new Chess(G.startFen);
+  const d = new Date(G.created||Date.now());
+  const res = G.result==='w'?'1-0':G.result==='b'?'0-1':G.result==='draw'?'1/2-1/2':'*';
+  c.header('Event','Шахмат', 'Site', base(), 'Date', `${d.getFullYear()}.${String(d.getMonth()+1).padStart(2,'0')}.${String(d.getDate()).padStart(2,'0')}`,
+    'White','Ақ', 'Black','Қара', 'Result', res);
+  for(const m of hv) c.move({from:m.from, to:m.to, promotion:m.promotion});
+  let t = c.pgn({max_width:80});
+  if(!/(1-0|0-1|1\/2-1\/2|\*)\s*$/.test(t)) t += ' '+res;
+  return t;
+}
+async function copyPgn(b){
+  const t = pgnText(), box=$('#pgnBox');
+  box.value = t; box.classList.remove('hide');
+  try{ await navigator.clipboard.writeText(t); b.textContent='Көшірілді ✓'; }
+  catch(e){ box.focus(); box.select(); b.textContent='Ctrl+C басыңыз'; }
+  setTimeout(()=>{ if(b.isConnected) b.textContent='PGN көшіру'; }, 2500);
+}
+
+// ---------- analysis (Stockfish in the browser) ----------
+let sf=null, sfReady=false, sfBusy=false, sfWant=null, sfCur=null, sfLines={};
+function engine(){
+  if(sf) return sf;
+  try{ sf = new Worker('engine/stockfish-19-lite-single.js'); }
+  catch(e){ $('#aEval').textContent='Талдау бағдарламасы ашылмады'; return null; }
+  sf.onmessage = e => onSf(String(e.data));
+  sf.onerror = () => { $('#aEval').textContent='Талдау бағдарламасы жүктелмеді'; };
+  sf.postMessage('uci');
+  sf.postMessage('setoption name MultiPV value 3');
+  sf.postMessage('isready');
+  return sf;
+}
+function anaFen(){ return ana.c.fen(); }
+function sfGo(){
+  if(!ana || !sf) return;
+  sfWant = anaFen();
+  if(!sfReady) return;
+  if(sfBusy){ sf.postMessage('stop'); return; }
+  sfCur = sfWant; sfLines = {}; sfBusy = true;
+  if(ana.c.game_over()){ sfBusy=false; showEval(); return; }
+  sf.postMessage('position fen '+sfCur);
+  sf.postMessage('go depth 22');
+  showEval();
+}
+function onSf(line){
+  if(line==='readyok'){ sfReady=true; sfGo(); return; }
+  if(line.startsWith('bestmove')){ sfBusy=false; if(ana && sfWant!==sfCur) sfGo(); return; }
+  if(!line.startsWith('info') || !ana || sfCur!==sfWant || !/ pv /.test(line)) return;
+  const g = k => { const m = line.match(new RegExp(' '+k+' (\\S+)')); return m?m[1]:null; };
+  const pv = line.split(' pv ')[1].trim().split(' ');
+  const mp = +(g('multipv')||1), depth = +g('depth');
+  const sc = line.match(/ score (cp|mate) (-?\d+)/); if(!sc) return;
+  const turn = sfCur.split(' ')[1]==='w' ? 1 : -1;
+  sfLines[mp] = {depth, kind:sc[1], v:+sc[2]*turn, pv};
+  if(mp===1) for(const k in sfLines) if(+k>1 && sfLines[k].depth<depth-1) delete sfLines[k];
+  showEvalSoon();
+}
+let evT=null;
+function showEvalSoon(){ if(!evT) evT=setTimeout(()=>{ evT=null; showEval(); }, 120); }
+function scoreTxt(l){
+  if(l.kind==='mate') return (l.v>0?'#':'#-')+Math.abs(l.v);
+  const x = l.v/100; return (x>0?'+':'')+x.toFixed(1);
+}
+function showEval(){
+  if(!ana) return;
+  const bar=$('#evalbar'), fill=bar.querySelector('.fill'), lbl=bar.querySelector('.lbl');
+  let pct=50, head='…';
+  const c = ana.c;
+  if(c.in_checkmate()){ pct = c.turn()==='w'?0:100; head='Мат'; }
+  else if(c.game_over()){ head='Тең ойын'; }
+  else {
+    const l = sfLines[1];
+    if(l){
+      pct = l.kind==='mate' ? (l.v>0?100:0) : 50+50*(2/(1+Math.exp(-0.004*l.v))-1);
+      head = scoreTxt(l)+` <small class="info" style="font-weight:400">тереңдік ${l.depth}</small>`;
+    } else head = sfReady ? 'Есептеп жатыр…' : 'Stockfish жүктелуде…';
+  }
+  fill.style.width = pct+'%';
+  lbl.textContent = (sfLines[1] && !c.game_over()) ? scoreTxt(sfLines[1]) : '';
+  $('#aEval').innerHTML = head;
+  // lines in SAN
+  let h='';
+  if(!c.game_over()) for(const k of [1,2,3]){
+    const l = sfLines[k]; if(!l) continue;
+    const t = new Chess(c.fen()); const sans=[];
+    let no = +c.fen().split(' ')[5], first=true;
+    for(const u of l.pv.slice(0,8)){
+      const w = t.turn()==='w';
+      const r = t.move({from:u.slice(0,2), to:u.slice(2,4), promotion:u[4]});
+      if(!r) break;
+      sans.push(w ? `${no}. ${r.san}` : (first ? `${no}... ${r.san}` : r.san));
+      if(!w) no++; first=false;
+    }
+    h += `<div><b>${scoreTxt(l)}</b> ${sans.join(' ')}</div>`;
+  }
+  $('#aLines').innerHTML = h;
+  drawArrow();
+}
+function sqXY(s){
+  const f = s.charCodeAt(0)-97, r = +s[1]-1;
+  const col = flipped?7-f:f, row = flipped?r:7-r;
+  return [col+.5, row+.5];
+}
+function drawArrow(){
+  const bd=$('#board'); let svg = bd.querySelector('.arrows');
+  const l = ana && sfLines[1] && !ana.c.game_over() ? sfLines[1] : null;
+  if(!l){ if(svg) svg.remove(); return; }
+  if(!svg){ svg=document.createElementNS('http://www.w3.org/2000/svg','svg'); svg.setAttribute('class','arrows'); svg.setAttribute('viewBox','0 0 8 8'); bd.appendChild(svg); }
+  const u=l.pv[0]; const [x1,y1]=sqXY(u.slice(0,2)), [x2,y2]=sqXY(u.slice(2,4));
+  const dx=x2-x1, dy=y2-y1, len=Math.hypot(dx,dy)||1, ux=dx/len, uy=dy/len;
+  const ex=x2-ux*.35, ey=y2-uy*.35;
+  const key=u+flipped; if(svg._k===key) return; svg._k=key;
+  svg.innerHTML = `<line x1="${x1}" y1="${y1}" x2="${ex}" y2="${ey}" stroke="rgba(30,120,200,.8)" stroke-width=".16" stroke-linecap="round"/>`+
+    `<polygon points="${x2},${y2} ${ex-uy*.22},${ey+ux*.22} ${ex+uy*.22},${ey-ux*.22}" fill="rgba(30,120,200,.8)"/>`;
+}
+function setPly(p){
+  if(!ana) return;
+  p = Math.max(0, Math.min(hv.length, p));
+  if(ana.c && p===ana.ply) return;
+  const c = new Chess(G.startFen);
+  for(let i=0;i<p;i++) c.move({from:hv[i].from, to:hv[i].to, promotion:hv[i].promotion});
+  ana.ply = p; ana.c = c; sfLines = {};
+  const a=bd_arrow(); if(a) a.remove();
+  renderBoard(); renderPanel(); sfGo(); showEval();
+}
+function bd_arrow(){ return $('#board').querySelector('.arrows'); }
+function openAna(){
+  if(!G || G.status!=='over') return;
+  if(location.protocol==='file:'){ $('#aEval').textContent='Талдау тек сайтта жұмыс істейді'; }
+  ana = {ply:hv.length, c:null, n:G.moves.length};
+  sel=null; pre=null; promo=null;
+  $('#anaCard').classList.remove('hide'); $('#evalbar').classList.remove('hide');
+  engine();
+  setPly(hv.length);
+}
+function closeAna(quiet){
+  if(!ana) return;
+  ana=null; sfLines={}; sfWant=null;
+  if(sf && sfBusy) sf.postMessage('stop');
+  $('#anaCard').classList.add('hide'); $('#evalbar').classList.add('hide');
+  const a=bd_arrow(); if(a) a.remove();
+  if(!quiet) render();
+}
+$('#anaCard').addEventListener('click', e=>{
+  const b=e.target.closest('[data-n]'); if(!b||!ana) return;
+  const n=b.dataset.n; setPly(n==='first'?0:n==='prev'?ana.ply-1:n==='next'?ana.ply+1:hv.length);
+});
+$('#moves').addEventListener('click', e=>{
+  const s=e.target.closest('[data-ply]'); if(!s||!G||G.status!=='over') return;
+  if(!ana) openAna();
+  setPly(+s.dataset.ply);
+});
+document.addEventListener('keydown', e=>{
+  if(!ana || /INPUT|TEXTAREA|SELECT/.test(document.activeElement&&document.activeElement.tagName)) return;
+  const k={ArrowLeft:-1,ArrowRight:1}[e.key];
+  if(k){ e.preventDefault(); setPly(ana.ply+k); }
+  else if(e.key==='ArrowUp'||e.key==='Home'){ e.preventDefault(); setPly(0); }
+  else if(e.key==='ArrowDown'||e.key==='End'){ e.preventDefault(); setPly(hv.length); }
 });
 
 setInterval(()=>{ if(G&&chess&&G.status==='playing'){ renderClocks(); checkFlag(); } }, 100);
