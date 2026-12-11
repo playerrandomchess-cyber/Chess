@@ -46,7 +46,7 @@ label{display:block;font-size:14px;color:var(--mute);margin-bottom:4px}
 .clock.on .who small{color:#4a3a1c}
 .clock.low .t{color:var(--red)}
 .clock.on.low{background:var(--red);border-color:var(--red);color:#fff}.clock.on.low .t{color:#fff}
-.board{position:relative;width:100%;aspect-ratio:1;display:grid;grid-template:repeat(8,1fr)/repeat(8,1fr);border-radius:4px;overflow:hidden;container-type:inline-size;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.board{position:relative;width:100%;aspect-ratio:1;display:grid;grid-template:repeat(8,1fr)/repeat(8,1fr);border-radius:4px;overflow:hidden;container-type:inline-size;user-select:none;-webkit-user-select:none;touch-action:none;-webkit-touch-callout:none}
 .frame{padding:clamp(8px,2.2%,16px);border-radius:12px;background:linear-gradient(135deg,#6b3d1c,#3e2110 45%,#5a3318 70%,#2f190b);box-shadow:0 14px 34px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,220,170,.25)}
 .sq{position:relative;display:flex;align-items:center;justify-content:center;border:0;padding:0;margin:0;cursor:pointer;border-radius:0;min-height:0;
  background:repeating-linear-gradient(92deg,rgba(120,70,20,.07) 0 1px,transparent 1px 5px),repeating-linear-gradient(88deg,rgba(255,255,255,.08) 0 2px,transparent 2px 11px),linear-gradient(180deg,#ecd0a0,#e2bf88)}
@@ -60,6 +60,9 @@ label{display:block;font-size:14px;color:var(--mute);margin-bottom:4px}
 .sq .dot.p{background:rgba(190,50,30,.45)}
 .sq .ring{position:absolute;inset:4%;border-radius:50%;border:.9cqw solid rgba(30,20,10,.3);z-index:2;pointer-events:none}
 .pc{position:relative;z-index:1;width:92%;height:92%;display:block;filter:drop-shadow(.35cqw .5cqw .25cqw rgba(30,12,0,.45));pointer-events:none}
+.sq.drag .pc{opacity:.3}
+.ghost{position:fixed;left:0;top:0;pointer-events:none;z-index:50;display:flex;align-items:center;justify-content:center;container-type:inline-size;will-change:transform}
+.ghost .pc{width:100%;height:100%;filter:drop-shadow(2cqw 4cqw 3cqw rgba(30,12,0,.5))}
 .co{position:absolute;font-size:2.4cqw;font-weight:700;opacity:.75;z-index:1;pointer-events:none}
 .co.f{right:3%;bottom:2%}.co.r{left:3%;top:2%}
 .sq .co{color:#8a5a2e}.sq.d .co{color:#f0d6a8}
@@ -93,7 +96,7 @@ label{display:block;font-size:14px;color:var(--mute);margin-bottom:4px}
       <div class="lead" id="sub">Досыңмен бір сілтеме арқылы ойна. Әр жақтың уақыты мен қосымша секунды бөлек қойылады.</div>
     </div>
     <a id="toLobby" class="hide">← Жаңа ойын</a>
-    <span class="info" id="ver">нұсқа 5</span>
+    <span class="info" id="ver">нұсқа 6</span>
   </div>
 
   <section id="lobby" class="lobby">
@@ -1952,6 +1955,7 @@ let me;
 try{me=localStorage.getItem('uc-me');if(!me){me=rid(14);localStorage.setItem('uc-me',me)}}catch(e){me=rid(14)}
 
 let clients=[], curNo=null, gotState=false, loadT=null, gid=null, G=null, chess=null, myColor=null, sel=null;
+let hv=[], sqEls=null, drag=null, noClick=0;
 let pre=null, turnStart=0, lastCount=-1, flagSent=false, promo=null, joining=false, flipped=false, flipSet=false, busy=false;
 
 // ---------- lobby ----------
@@ -2110,8 +2114,8 @@ function onGame(snap){
     if(lastCount===-1 && n>0 && d.lastAt && d.status==='playing') el = Math.max(0, Math.min(Date.now()-d.lastAt, 6*3600e3));
     turnStart = performance.now()-el;
     lastCount = n; sel=null; promo=null;
-    chess = new Chess(d.startFen);
-    for(const m of d.moves) chess.move(m);
+    chess = new Chess(d.startFen); hv=[];
+    for(const m of d.moves){ const r=chess.move(m); if(r) hv.push(r); }
   }
   if(d.status!=='playing') pre=null;
   if(pre && myColor && d.status==='playing' && chess.turn()===myColor){
@@ -2161,10 +2165,10 @@ function doMove(from,to,pr){
   if(rem<=0){ checkFlag(); return; }
   const r = chess.move(mv);
   if(!r) return;
+  hv.push(r);
   const patch = Object.assign({moves:[...G.moves, mv], [myColor+'Ms']:Math.round(rem + G[myColor+'Inc']), lastAt:Date.now(), fen:chess.fen(), drawOffer:null}, endPatch());
   G = Object.assign({}, G, patch);
   lastCount = n+1; turnStart = performance.now(); sel=null; promo=null;
-  render();
   write(patch);
 }
 
@@ -2186,28 +2190,35 @@ function render(){
 }
 function renderBoard(){
   const board = chess.board();
-  const last = chess.history({verbose:true}).slice(-1)[0];
+  const last = hv[hv.length-1];
   let targets = [];
   const myTurn = chess.turn()===myColor;
   if(sel) targets = myTurn ? chess.moves({square:sel, verbose:true}).map(m=>m.to) : preDests(sel);
   let kingSq = null;
   if(chess.in_check()) for(let r=0;r<8;r++) for(let c=0;c<8;c++){const p=board[r][c]; if(p&&p.type==='k'&&p.color===chess.turn()) kingSq=sqName(r,c);}
-  let h='';
+  const bd = $('#board');
+  if(!sqEls || !sqEls[0].isConnected){
+    bd.innerHTML = '';
+    sqEls = [];
+    for(let k=0;k<64;k++){ const b=document.createElement('button'); b.type='button'; b._h=null; bd.appendChild(b); sqEls.push(b); }
+  }
   for(let i=0;i<8;i++) for(let j=0;j<8;j++){
     const r = flipped?7-i:i, c = flipped?7-j:j;
-    const s = sqName(r,c), p = board[r][c];
-    const cls = ['sq', (r+c)%2?'d':'', last&&(last.from===s||last.to===s)?'last':'', sel===s?'sel':'', kingSq===s?'chk':'', pre&&(pre.from===s||pre.to===s)?'pre':''].join(' ');
+    const s = sqName(r,c), p = board[r][c], el = sqEls[i*8+j];
+    const cls = ['sq', (r+c)%2?'d':'', last&&(last.from===s||last.to===s)?'last':'', sel===s?'sel':'', kingSq===s?'chk':'', pre&&(pre.from===s||pre.to===s)?'pre':'', drag&&drag.on&&drag.from===s?'drag':''].join(' ');
     let inner = p ? pcSvg(p.color,p.type) : '';
     if(targets.includes(s)) inner += (p && myTurn) ? '<span class="ring"></span>' : `<span class="dot${myTurn?'':' p'}"></span>`;
     if(j===7) inner += `<span class="co r" style="left:auto;right:3%;top:2%">${8-r}</span>`;
     if(i===7) inner += `<span class="co f" style="right:auto;left:3%">${'abcdefgh'[c]}</span>`;
-    h += `<button class="${cls}" data-s="${s}" aria-label="${s}${p?' '+NAME[p.color]+' '+p.type:''}">${inner}</button>`;
+    if(el.className!==cls) el.className = cls;
+    if(el.dataset.s!==s) el.dataset.s = s;
+    if(el._h!==inner){ el._h = inner; el.innerHTML = inner; el.setAttribute('aria-label', s+(p?' '+NAME[p.color]+' '+p.type:'')); }
   }
+  let pd = bd.querySelector('.promo');
   if(promo){
-    const col=myColor;
-    h += `<div class="promo">${['q','r','b','n'].map(t=>`<button data-pr="${t}" aria-label="${t}">${pcSvg(col,t)}</button>`).join('')}</div>`;
-  }
-  $('#board').innerHTML = h;
+    if(!pd){ pd=document.createElement('div'); pd.className='promo'; bd.appendChild(pd); }
+    pd.innerHTML = ['q','r','b','n'].map(t=>`<button type="button" data-pr="${t}" aria-label="${t}">${pcSvg(myColor,t)}</button>`).join('');
+  } else if(pd) pd.remove();
 }
 function renderClocks(){
   const t = clocks();
@@ -2216,8 +2227,9 @@ function renderClocks(){
     const el=$(id);
     const who = col===myColor ? 'Сен' : (myColor ? 'Қарсылас' : NAME[col]);
     const inc = G[col+'Inc'] ? ` +${G[col+'Inc']/1000}с` : '';
-    el.querySelector('.who').innerHTML = `${who}<small>${NAME[col]} · ${fmt(G[col+'Init'])}${inc}</small>`;
-    el.querySelector('.t').textContent = fmt(t[col]);
+    const wh = `${who}<small>${NAME[col]} · ${fmt(G[col+'Init'])}${inc}</small>`, we=el.querySelector('.who'), te=el.querySelector('.t'), tt=fmt(t[col]);
+    if(we._h!==wh){ we._h=wh; we.innerHTML=wh; }
+    if(te.textContent!==tt) te.textContent=tt;
     const on = G.status==='playing' && chess.turn()===col && G.moves.length>=1;
     el.classList.toggle('on', on);
     el.classList.toggle('low', t[col] < 10000 && G.status!=='over' || (G.status==='over' && G.reason==='time' && G.result!==col && G[col+'Ms']<=0));
@@ -2257,7 +2269,7 @@ function renderPanel(){
   acts.push(['flip','Тақтаны аудару']);
   $('#actions').innerHTML = acts.map(([a,t,c])=>`<button data-a="${a}" class="${c||''}" type="button">${t}</button>`).join('');
   $('#shareCard').classList.toggle('hide', G.status!=='waiting');
-  const hist = chess.history();
+  const hist = hv.map(m=>m.san);
   let mh=''; for(let i=0;i<hist.length;i+=2) mh+=`<span>${i/2+1}.</span><span>${hist[i]}</span><span>${hist[i+1]||''}</span>`;
   const mv=$('#moves'); mv.innerHTML = mh || '<span></span><span class="info">Әзірге жүріс жоқ</span><span></span>'; mv.scrollTop=mv.scrollHeight;
   const od = c => G[c+'Odds'] ? ', фора: '+(ODDS.find(o=>o[0]===G[c+'Odds'])||['',''])[1].toLowerCase()+' жоқ' : '';
@@ -2265,12 +2277,9 @@ function renderPanel(){
 }
 
 // ---------- input ----------
-$('#board').addEventListener('click', e=>{
-  const pb = e.target.closest('[data-pr]');
-  if(pb && promo){ doMove(promo.from, promo.to, pb.dataset.pr); return; }
-  const b = e.target.closest('[data-s]'); if(!b||!G||!chess) return;
-  if(G.status!=='playing' || !myColor){ return; }
-  const s = b.dataset.s, p = chess.get(s);
+function tap(s){ // a click / tap on square s
+  if(!G||!chess||G.status!=='playing'||!myColor) return;
+  const p = chess.get(s);
   if(chess.turn()!==myColor){
     // premove
     if(sel && sel!==s && preDests(sel).includes(s)){ pre={from:sel,to:s}; sel=null; renderBoard(); renderPanel(); return; }
@@ -2287,8 +2296,65 @@ $('#board').addEventListener('click', e=>{
   }
   sel = (p && p.color===myColor && sel!==s) ? s : null;
   promo=null; renderBoard();
+}
+$('#board').addEventListener('click', e=>{
+  if(Date.now()<noClick) return;
+  const pb = e.target.closest('[data-pr]');
+  if(pb && promo){ doMove(promo.from, promo.to, pb.dataset.pr); return; }
+  const b = e.target.closest('[data-s]'); if(!b) return;
+  tap(b.dataset.s);
 });
-$('#board').addEventListener('contextmenu', e=>{ if(pre||sel){ e.preventDefault(); pre=null; sel=null; renderBoard(); renderPanel(); } });
+$('#board').addEventListener('contextmenu', e=>{ e.preventDefault(); if(pre||sel){ pre=null; sel=null; renderBoard(); renderPanel(); } });
+
+// drag and drop (mouse and touch)
+function sqAt(x,y){
+  const r = $('#board').getBoundingClientRect();
+  const j = Math.floor((x-r.left)/r.width*8), i = Math.floor((y-r.top)/r.height*8);
+  if(i<0||i>7||j<0||j>7) return null;
+  const rr = flipped?7-i:i, cc = flipped?7-j:j;
+  return sqName(rr,cc);
+}
+function moveGhost(x,y){ if(drag&&drag.g){ const h=drag.size/2; drag.g.style.transform=`translate(${x-h}px,${y-h}px)`; } }
+function endDrag(){ if(!drag) return; if(drag.g) drag.g.remove(); const was=drag.on; drag=null; if(was) renderBoard(); }
+$('#board').addEventListener('pointerdown', e=>{
+  if(e.button!==0 || promo || !G || !chess || G.status!=='playing' || !myColor) return;
+  const b = e.target.closest('[data-s]'); if(!b) return;
+  const s = b.dataset.s, p = chess.get(s);
+  if(!p || p.color!==myColor) return;
+  endDrag();
+  drag = {from:s, x:e.clientX, y:e.clientY, id:e.pointerId, on:false, g:null, size:b.getBoundingClientRect().width};
+});
+$('#board').addEventListener('pointermove', e=>{
+  if(!drag || e.pointerId!==drag.id) return;
+  if(!drag.on){
+    if(Math.hypot(e.clientX-drag.x, e.clientY-drag.y) < 6) return;
+    if(!chess.get(drag.from) || chess.get(drag.from).color!==myColor){ endDrag(); return; }
+    drag.on = true;
+    try{ $('#board').setPointerCapture(e.pointerId); }catch(err){}
+    if(sel!==drag.from){ sel = drag.from; if(pre){ pre=null; renderPanel(); } }
+    const p = chess.get(drag.from);
+    const g = document.createElement('div'); g.className='ghost';
+    g.style.width = g.style.height = drag.size*1.1+'px'; drag.size*=1.1;
+    g.innerHTML = pcSvg(p.color,p.type); document.body.appendChild(g); drag.g = g;
+    renderBoard();
+  }
+  e.preventDefault();
+  moveGhost(e.clientX, e.clientY);
+});
+function drop(e){
+  if(!drag || e.pointerId!==drag.id) return;
+  const d = drag;
+  if(!d.on){ endDrag(); return; } // plain tap: the click handler does the rest
+  noClick = Date.now()+400;
+  const to = e.type==='pointerup' ? sqAt(e.clientX, e.clientY) : null;
+  endDrag();
+  if(!to || to===d.from || !G || G.status!=='playing'){ renderBoard(); return; } // keep the piece selected
+  const ok = chess.turn()===myColor ? chess.moves({square:d.from, verbose:true}).some(m=>m.to===to) : preDests(d.from).includes(to);
+  if(ok){ sel = d.from; tap(to); }
+  else { sel = null; renderBoard(); }
+}
+$('#board').addEventListener('pointerup', drop);
+$('#board').addEventListener('pointercancel', drop);
 function preDests(from){
   const p = chess.get(from); if(!p) return [];
   const f = from.charCodeAt(0)-97, r = +from[1]-1, out=[];
