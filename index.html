@@ -96,7 +96,7 @@ label{display:block;font-size:14px;color:var(--mute);margin-bottom:4px}
       <div class="lead" id="sub">Досыңмен бір сілтеме арқылы ойна. Әр жақтың уақыты мен қосымша секунды бөлек қойылады.</div>
     </div>
     <a id="toLobby" class="hide">← Жаңа ойын</a>
-    <span class="info" id="ver">нұсқа 6</span>
+    <span class="info" id="ver">нұсқа 7</span>
   </div>
 
   <section id="lobby" class="lobby">
@@ -2120,8 +2120,10 @@ function onGame(snap){
   if(d.status!=='playing') pre=null;
   if(pre && myColor && d.status==='playing' && chess.turn()===myColor){
     const pm = pre; pre=null;
-    const mv = chess.moves({verbose:true}).find(m=>m.from===pm.from && m.to===pm.to);
-    if(mv){ doMove(pm.from, pm.to, mv.flags.includes('p')?'q':undefined); return; }
+    let to = pm.to; const kp = chess.get(pm.from);
+    if(kp && kp.type==='k' && pm.from[0]==='e' && pm.to[1]===pm.from[1] && (pm.to[0]==='h'||pm.to[0]==='a')) to = (pm.to[0]==='h'?'g':'c')+pm.to[1]; // king onto own rook = castling
+    const mv = chess.moves({verbose:true}).find(m=>m.from===pm.from && m.to===to);
+    if(mv){ doMove(pm.from, to, mv.flags.includes('p')?'q':undefined); return; }
   }
   render();
 }
@@ -2362,12 +2364,13 @@ function preDests(from){
   const ray=(dx,dy)=>{ for(let k=1;k<8;k++) add(f+dx*k, r+dy*k); };
   if(p.type==='n') for(const [x,y] of [[1,2],[2,1],[-1,2],[-2,1],[1,-2],[2,-1],[-1,-2],[-2,-1]]) add(f+x,r+y);
   if(p.type==='k'){ for(let x=-1;x<=1;x++) for(let y=-1;y<=1;y++) if(x||y) add(f+x,r+y);
-    const home = p.color==='w'?0:7; if(f===4 && r===home){ add(6,home); add(2,home); } }
+    const home = p.color==='w'?0:7; if(f===4 && r===home){ add(6,home); add(2,home); add(7,home); add(0,home); } }
   if(p.type==='b'||p.type==='q') for(const [x,y] of [[1,1],[1,-1],[-1,1],[-1,-1]]) ray(x,y);
   if(p.type==='r'||p.type==='q') for(const [x,y] of [[1,0],[-1,0],[0,1],[0,-1]]) ray(x,y);
   if(p.type==='p'){ const d = p.color==='w'?1:-1, start = p.color==='w'?1:6;
     add(f,r+d); if(r===start) add(f,r+2*d); add(f-1,r+d); add(f+1,r+d); }
-  return out.filter(sq=>{ const q=chess.get(sq); return !(q && q.color===myColor); });
+  // premoves ignore what stands on the target square (it may be captured first, then we recapture)
+  return [...new Set(out)];
 }
 $('#actions').addEventListener('click', async e=>{
   const b=e.target.closest('[data-a]'); if(!b||!G) return;
